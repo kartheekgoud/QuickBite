@@ -27,7 +27,8 @@ app.use(helmet());
 app.use(cors({
   origin: [
     'http://localhost:5173',
-    'http://10.218.36.139:5173'
+    'http://10.218.36.139:5173',
+    'https://kartheekgoud.github.io'
   ]
 }));
 // rawBody is needed to verify Razorpay webhook signatures
@@ -36,12 +37,13 @@ app.use('/api', rateLimit({ windowMs: 60_000, limit: 300 }));
 app.use('/api/auth', rateLimit({ windowMs: 15 * 60_000, limit: 30 }));
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: {
-    origin: [
-      'http://localhost:5173',
-      'http://10.218.36.139:5173'
-    ]
-  }
+ cors: {
+  origin: [
+    'http://localhost:5173',
+    'http://10.218.36.139:5173',
+    'https://kartheekgoud.github.io'
+  ]
+}
 });
 app.set('io', io);
 app.get('/health', (_, res) => res.json({ ok: true }));
