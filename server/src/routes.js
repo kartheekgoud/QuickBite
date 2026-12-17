@@ -3,7 +3,6 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import admin from 'firebase-admin';
 import Razorpay from 'razorpay';
-import nodemailer from 'nodemailer';
 import {
   User,
   Restaurant,
@@ -13,6 +12,11 @@ import {
 } from './models.js';
 
 // ---------- Firebase ----------
+
+console.log("Firebase Project ID loaded:", !!process.env.FIREBASE_PROJECT_ID);
+console.log("Firebase Client Email loaded:", !!process.env.FIREBASE_CLIENT_EMAIL);
+console.log("Firebase Private Key loaded:", !!process.env.FIREBASE_PRIVATE_KEY);
+
 if (!admin.apps.length) {
   admin.initializeApp({
     credential: admin.credential.cert({
@@ -24,6 +28,7 @@ if (!admin.apps.length) {
 }
 
 // ---------- Razorpay ----------
+
 const razor =
   process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
     ? new Razorpay({
@@ -32,18 +37,44 @@ const razor =
       })
     : null;
 
-// ---------- Email ----------
-const emailTransporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS
+// ---------- Brevo Email API ----------
+
+const sendBrevoEmail = async ({ to, subject, text }) => {
+  if (!process.env.BREVO_API_KEY || !process.env.EMAIL_FROM) {
+    throw new Error('Brevo email service is not configured');
   }
-});
+
+  const response = await fetch(
+    'https://api.brevo.com/v3/smtp/email',
+    {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'api-key': process.env.BREVO_API_KEY,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        sender: {
+          name: process.env.EMAIL_FROM_NAME || 'QuickBite',
+          email: process.env.EMAIL_FROM
+        },
+        to: [{ email: to }],
+        subject,
+        textContent: text
+      })
+    }
+  );
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Brevo API error: ${response.status} ${errorText}`);
+  }
+};
 
 export const router = Router();
 
 // ---------- Authentication ----------
+
 const auth = (...roles) => (req, res, next) => {
   try {
     const u = jwt.verify(
@@ -85,7 +116,7 @@ router.post('/auth/email/send', async (req, res) => {
       });
     }
 
-    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    if (!process.env.BREVO_API_KEY || !process.env.EMAIL_FROM) {
       return res.status(503).json({
         error: 'Email service is not configured'
       });
@@ -117,8 +148,7 @@ router.post('/auth/email/send', async (req, res) => {
       { upsert: true, new: true }
     );
 
-    await emailTransporter.sendMail({
-      from: process.env.EMAIL_USER,
+    await sendBrevoEmail({
       to: email,
       subject: 'Your QuickBite Login OTP',
       text: `Hello ${name},
@@ -237,6 +267,7 @@ router.post('/auth/email/verify', async (req, res) => {
 
 // ---------- Existing Firebase Auth ----------
 // Owner and delivery partner login remain unchanged.
+
 router.post('/auth/firebase', async (req, res) => {
   const d = await admin.auth()
     .verifyIdToken(req.body.idToken)
@@ -285,6 +316,7 @@ router.post('/auth/firebase', async (req, res) => {
 });
 
 // ---------- Profile ----------
+
 router.get('/me', auth(), async (req, res) =>
   res.json(await User.findById(req.user.id))
 );
@@ -348,6 +380,7 @@ router.delete('/me/addresses/:aid', auth(), async (req, res) =>
 );
 
 // ---------- Browse ----------
+
 router.get('/restaurants', auth(), async (req, res) => {
   const { q, cuisine, veg } = req.query;
 
@@ -375,6 +408,7 @@ router.get('/restaurants', auth(), async (req, res) => {
 });
 
 // ---------- Single Restaurant ----------
+
 router.get('/restaurants/:id', auth(), async (req, res) => {
   try {
     const r = await Restaurant.findById(req.params.id);
@@ -401,6 +435,7 @@ router.get('/restaurants/:id', auth(), async (req, res) => {
 });
 
 // ---------- Orders ----------
+
 router.post('/orders', auth('customer'), async (req, res) => {
   if (!razor) {
     return res.status(503).json({
@@ -551,6 +586,7 @@ router.get('/orders/:id', auth(), async (req, res) => {
 });
 
 // ---------- Restaurant owner ----------
+
 const myShop = req =>
   Restaurant.findOne({ owner: req.user.id });
 
@@ -589,6 +625,7 @@ router.get('/owner/partners', auth('owner'), async (req, res) =>
 );
 
 // Confirm and prepare orders
+
 router.patch('/owner/orders/:id', auth('owner'), async (req, res) => {
   const prev = {
     confirmed: 'placed',
@@ -620,6 +657,7 @@ router.patch('/owner/orders/:id', auth('owner'), async (req, res) => {
 });
 
 // Assign delivery partner
+
 router.post('/owner/orders/:id/assign', auth('owner'), async (req, res) => {
   if (
     !(await User.exists({
@@ -649,6 +687,7 @@ router.post('/owner/orders/:id/assign', auth('owner'), async (req, res) => {
 });
 
 // ---------- Delivery partner ----------
+
 router.get('/partner/orders', auth('partner'), async (req, res) => {
   const pop = q =>
     q.populate('restaurant', 'name lat lng')
@@ -720,6 +759,7 @@ router.patch('/partner/orders/:id', auth('partner'), async (req, res) => {
 });
 
 // ---------- Razorpay webhook ----------
+
 router.post('/webhooks/razorpay', async (req, res) => {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
 
@@ -758,6 +798,7 @@ router.post('/webhooks/razorpay', async (req, res) => {
 });
 
 // ---------- Cancel and rating ----------
+
 router.post('/orders/:id/cancel', auth('customer'), async (req, res) => {
   const o = await Order.findOneAndUpdate(
     {
@@ -837,6 +878,7 @@ router.patch('/partner/duty', auth('partner'), async (req, res) =>
 );
 
 // ---------- Owner restaurant profile and menu ----------
+
 router.get('/owner/restaurant', auth('owner'), async (req, res) => {
   const r = await myShop(req);
 
@@ -936,6 +978,7 @@ router.delete('/owner/menu/:id', auth('owner'), async (req, res) => {
 });
 
 // ---------- Notifications ----------
+
 const notify = (req, o) => {
   const io = req.app.get('io');
 
